@@ -191,6 +191,15 @@ async def run_db_migrations():
             "INSERT INTO coupons (code, free_days, discount_percent) VALUES ('SPACEIO60', 60, 100) ON CONFLICT (code) DO NOTHING",
             "ALTER TABLE coupons ENABLE ROW LEVEL SECURITY",
             "ALTER TABLE coupon_redemptions ENABLE ROW LEVEL SECURITY",
+            # New signup flow: public coupon listing, Google sign-in, first-login onboarding + welcome mail.
+            "ALTER TABLE coupons ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider VARCHAR(20) NOT NULL DEFAULT 'password'",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(64)",
+            # Existing accounts get TRUE at ADD time (no popup / no welcome mail for them); new rows default to FALSE.
+            "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS onboarding_done BOOLEAN NOT NULL DEFAULT TRUE",
+            "ALTER TABLE user_profiles ALTER COLUMN onboarding_done SET DEFAULT FALSE",
+            "ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS welcome_sent BOOLEAN NOT NULL DEFAULT TRUE",
+            "ALTER TABLE user_profiles ALTER COLUMN welcome_sent SET DEFAULT FALSE",
         ]:
             await conn.execute(text(ddl))
         await promote_user_catalogues_to_general(conn)

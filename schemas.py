@@ -32,6 +32,7 @@ class UserResponse(BaseModel):
     stamp: Optional[str] = None
     billing_template: str = "modern"
     tour_completed: bool = False
+    onboarding_done: bool = True
     is_approved: bool
     created_at: datetime
     access_start: Optional[datetime] = None
@@ -72,6 +73,30 @@ class RegisterResponse(BaseModel):
     razorpay_key_id: Optional[str] = None
     amount: Optional[int] = None
     currency: Optional[str] = None
+    # Which screen comes next, decided by PAYMENT_ENABLED / EMAIL_VERIFICATION_ENABLED:
+    # 'verify_email' | 'plans' | 'dashboard' (dashboard => access_token is set)
+    next_step: str = "verify_email"
+    access_token: Optional[str] = None
+
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(..., min_length=20, max_length=4096)  # Google ID token (JWT)
+
+
+class FlowResponse(BaseModel):
+    """Result of a sign-in step that may still need plans/payment before a session is issued."""
+    next_step: str                      # 'plans' | 'dashboard'
+    user_id: str
+    name: str
+    email: str
+    phone: Optional[str] = None
+    plan: str = "monthly"
+    access_token: Optional[str] = None
+    token_type: str = "bearer"
+
+
+class OnboardingComplete(BaseModel):
+    skipped: bool = False
 
 class CreateSubscriptionOrderRequest(BaseModel):
     user_id: str = Field(..., max_length=36)
@@ -461,6 +486,7 @@ class CouponIn(BaseModel):
     valid_until: datetime
     max_redemptions: Optional[int] = Field(None, ge=1)
     is_active: bool = True
+    is_public: bool = False
 
     @model_validator(mode="after")
     def _check(self):
@@ -480,6 +506,7 @@ class CouponOut(BaseModel):
     max_redemptions: Optional[int] = None
     redeemed_count: int = 0
     is_active: bool = True
+    is_public: bool = False
 
     class Config:
         from_attributes = True

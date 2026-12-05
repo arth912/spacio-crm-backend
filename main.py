@@ -86,6 +86,11 @@ async def startup_event():
     except Exception as e:
         print(f"❌ Database connection failed: {e}")
         logger.error(f"Database connection failed during startup: {e}")
+    from redis_client import init_redis
+    if await init_redis():
+        print("🔗 Redis connected successfully!")
+    else:
+        print("❌ Redis connection failed (OTP endpoints will return 503 until it is reachable)")
     app.state.keepalive_task = asyncio.create_task(_keepalive_loop())
     app.state.expiry_task = asyncio.create_task(expiry_loop())
     print("=" * 50)
@@ -96,6 +101,8 @@ async def shutdown_event():
         task = getattr(app.state, name, None)
         if task:
             task.cancel()
+    from redis_client import close_redis
+    await close_redis()
     await engine.dispose()
 
 # --- Security & performance middleware ---

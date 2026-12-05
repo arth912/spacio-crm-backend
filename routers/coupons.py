@@ -18,6 +18,7 @@ def _apply(coupon: models.Coupon, data: schemas.CouponIn) -> None:
     coupon.valid_until = data.valid_until
     coupon.max_redemptions = data.max_redemptions
     coupon.is_active = data.is_active
+    coupon.is_public = data.is_public
 
 
 @router.get("", response_model=List[schemas.CouponOut])
