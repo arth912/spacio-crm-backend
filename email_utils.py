@@ -3,6 +3,8 @@ import re
 import json
 import base64
 import asyncio
+import socket
+import urllib.error
 import urllib.request
 import smtplib
 import logging
@@ -51,7 +53,26 @@ def _hostinger_request(method: str, path: str, payload: dict = None):
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
         body = resp.read()
-        return json.loads(body) if body else None
+        if not body:
+            return None
+        try:
+            return json.loads(body)
+        except ValueError:
+            # A 2xx with a non-JSON body still means the API accepted the request.
+            return None
+
+
+def _definitely_not_sent(exc: Exception) -> bool:
+    """True only when the Hostinger API certainly did not accept the email, so falling back to SMTP
+    cannot produce a duplicate. Timeouts and unknown errors are ambiguous (the API may have queued
+    the email already), so they are NOT retried over SMTP."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return 400 <= exc.code < 500
+    if isinstance(exc, urllib.error.URLError):
+        return not isinstance(exc.reason, (socket.timeout, TimeoutError))
+    if isinstance(exc, RuntimeError):  # e.g. no accessible mailbox, raised before sending
+        return True
+    return False
 
 
 def _send_via_hostinger_api(to_email: str, subject: str, body_html: str, attachments: list = None):
@@ -195,7 +216,7 @@ def get_verification_html(otp_code: str) -> str:
             <div class="code-card">
                 <div class="code-title">Verification Code</div>
                 <div class="otp-code">{otp_code}</div>
-                <div class="validity">Expires in 15 minutes</div>
+                <div class="validity">Expires in 5 minutes</div>
             </div>
             <p>If you did not initiate this request, you can safely ignore this email. Someone else may have typed your email address by mistake.</p>
             <div class="footer">
@@ -328,7 +349,7 @@ def get_reset_password_html(otp_code: str) -> str:
             <div class="code-card">
                 <div class="code-title">Reset Code</div>
                 <div class="otp-code">{otp_code}</div>
-                <div class="validity">Expires in 15 minutes</div>
+                <div class="validity">Expires in 5 minutes</div>
             </div>
             <p>If you did not request a password reset, you can safely ignore this email. Your password remains secure and will not change unless you finalize this verification step.</p>
             <div class="footer">
@@ -570,6 +591,9 @@ async def send_email(to_email: str, subject: str, body_html: str, attachments: l
             logger.error(f"Hostinger Mail API send to {to_email} failed: {e}")
             if not SMTP_PASSWORD:
                 return  # nothing else to fall back to; do not crash the request
+            if not _definitely_not_sent(e):
+                logger.warning(f"Skipping SMTP fallback for {to_email}: API outcome unknown, avoiding a duplicate email.")
+                return
 
     if not SMTP_PASSWORD:
         msg_parts = [
@@ -624,3 +648,31 @@ async def send_email(to_email: str, subject: str, body_html: str, attachments: l
         ]
         msg_parts.append("=" * 70)
         logger.warning("\n".join(msg_parts))
+
+
+def get_welcome_html(user_name: str) -> str:
+    """Welcome email sent once, after the user finishes or skips the company-setup popup."""
+    first = (user_name or "there").strip().split(" ")[0] or "there"
+    first = first.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    steps = [
+        ("1", "Add your clients", "Save contact details once and reuse them on every estimate."),
+        ("2", "Build an estimate", "Pick items from the catalogue and share a branded PDF."),
+        ("3", "Send the bill", "Your logo, terms, signature and stamp print on every document."),
+    ]
+    rows = "".join(
+        f'''<tr><td style="padding:12px 0;border-top:1px solid #e2e8f0;vertical-align:top;width:40px">
+        <div style="width:30px;height:30px;border-radius:9px;background:#fef3c7;color:#b45309;font-weight:800;text-align:center;line-height:30px">{n}</div></td>
+        <td style="padding:12px 0;border-top:1px solid #e2e8f0"><div style="font-weight:700;color:#0f172a;font-size:14px">{t}</div>
+        <div style="color:#64748b;font-size:13px">{d}</div></td></tr>'''
+        for n, t, d in steps
+    )
+    return f'''<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Welcome to SpaceIO</title></head>
+<body style="margin:0;padding:0;background:#f8fafc;font-family:'Outfit','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1e293b">
+<div style="max-width:550px;margin:40px auto;background:#ffffff;border-radius:24px;padding:36px;border:1px solid #f1f5f9">
+  <div style="font-size:24px;font-weight:800;color:#0f172a;letter-spacing:-0.5px;margin-bottom:6px">SpaceIO</div>
+  <h2 style="font-size:24px;color:#0f172a;margin:18px 0 8px">Welcome aboard, {first}!</h2>
+  <p style="font-size:15px;line-height:1.6;color:#475569;margin:0 0 18px">Your SpaceIO workspace is ready. Here is how to get your first quotation out in minutes.</p>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">{rows}</table>
+  <p style="font-size:13px;color:#64748b;margin:22px 0 0">You can update your logo, terms, signature and stamp any time from Profile. Need help? Reply to this email and we will get back to you.</p>
+</div></body></html>'''

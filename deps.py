@@ -32,6 +32,17 @@ if not SECRET_KEY or len(SECRET_KEY) < 32:
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "120"))  # sliding, renewed via /auth/refresh
 
+# Signup-flow switches. Read once at startup; the frontend learns them from GET /api/v1/auth/config.
+def _env_flag(name: str, default: bool = True) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+PAYMENT_ENABLED = _env_flag("PAYMENT_ENABLED", True)                       # plans + coupon + Razorpay step
+EMAIL_VERIFICATION_ENABLED = _env_flag("EMAIL_VERIFICATION_ENABLED", True)  # OTP email on signup
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()               # empty = Google sign-in disabled
+
 # Razorpay Constants
 RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
 RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")

@@ -1,7 +1,8 @@
 from datetime import datetime
-from sqlalchemy import Column, String, Float, Integer, ForeignKey, DateTime, Date, Text, Boolean, UniqueConstraint, desc
+from sqlalchemy import false, true, Column, String, Float, Integer, ForeignKey, DateTime, Date, Text, Boolean, UniqueConstraint, desc
 from sqlalchemy.orm import relationship
 from db import Base
+
 
 class User(Base):
     __tablename__ = "users"
@@ -16,6 +17,8 @@ class User(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     is_email_verified = Column(Boolean, default=False, nullable=False)
     token_version = Column(Integer, default=0, nullable=False, server_default="0")
+    auth_provider = Column(String(20), default="password", nullable=False, server_default="password")  # 'password' | 'google'
+    google_id = Column(String(64), nullable=True)
 
     subscription_payments = relationship(
         "SubscriptionPayment", back_populates="user",
@@ -100,6 +103,23 @@ class User(Base):
         self._prof(create=True).tour_completed = bool(value)
 
     @property
+    def onboarding_done(self):
+        # No profile row = legacy account: never show the onboarding popup.
+        return bool(self.profile.onboarding_done) if self.profile else True
+
+    @onboarding_done.setter
+    def onboarding_done(self, value):
+        self._prof(create=True).onboarding_done = bool(value)
+
+    @property
+    def welcome_sent(self):
+        return bool(self.profile.welcome_sent) if self.profile else True
+
+    @welcome_sent.setter
+    def welcome_sent(self, value):
+        self._prof(create=True).welcome_sent = bool(value)
+
+    @property
     def billing_template(self):
         return (self.profile.billing_template if self.profile else None) or "modern"
 
@@ -159,7 +179,9 @@ class UserProfile(Base):
     billing_terms = Column(Text, nullable=True)   # terms printed on bills (separate from quotation terms)
     signature = Column(Text, nullable=True)       # base64 data URI, printed on bills
     stamp = Column(Text, nullable=True)           # base64 data URI, printed on bills
-    tour_completed = Column(Boolean, nullable=False, default=False, server_default="false")  # onboarding tour finished/skipped
+    tour_completed = Column(Boolean, nullable=False, default=False, server_default=false())  # onboarding tour finished/skipped
+    onboarding_done = Column(Boolean, nullable=False, default=False, server_default=false())  # company-setup popup finished/skipped
+    welcome_sent = Column(Boolean, nullable=False, default=False, server_default=false())     # welcome email already sent
 
     user = relationship("User", back_populates="profile")
 
@@ -427,6 +449,7 @@ class Coupon(Base):
     redeemed_count  = Column(Integer, nullable=False, default=0)
     valid_until     = Column(DateTime, nullable=True)                 # NULL = never expires
     is_active       = Column(Boolean, nullable=False, default=True)
+    is_public       = Column(Boolean, nullable=False, default=False, server_default=false())  # listed in "View all coupons"
     created_at      = Column(DateTime, default=datetime.utcnow)
 
 
