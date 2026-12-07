@@ -12,11 +12,24 @@ case "$ENV_NAME" in
   *) echo "unknown env: $ENV_NAME" >&2; exit 2 ;;
 esac
 
-# /etc/spaceio/<env>.pgenv (0600, root) defines PG_URL (plain postgresql:// URL for pg_dump)
-# and optionally HEALTH_HOST (Host header allowed by ALLOWED_HOSTS).
-# shellcheck disable=SC1090
-source "/etc/spaceio/${ENV_NAME}.pgenv"
-: "${PG_URL:?PG_URL missing in /etc/spaceio/${ENV_NAME}.pgenv}"
+# No separate config file: the backup connection comes from the app's own .env.
+#   BACKUP_DATABASE_URL (optional) -> used for pg_dump if set; else DATABASE_URL.
+# Supabase pooler on 6543 (transaction mode) cannot run pg_dump, so it is switched to 5432 (session mode).
+# HEALTH_HOST = first entry of ALLOWED_HOSTS (so the health check passes the host filter).
+ENV_FILE="$APP_DIR/.env"
+[ -r "$ENV_FILE" ] || { echo "missing $ENV_FILE" >&2; exit 2; }
+env_get() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e "s/^['\"]//" -e "s/['\"]\$//" || true; }
+
+RAW_URL="$(env_get BACKUP_DATABASE_URL)"
+[ -n "$RAW_URL" ] || RAW_URL="$(env_get DATABASE_URL)"
+[ -n "$RAW_URL" ] || { echo "no DATABASE_URL in $ENV_FILE" >&2; exit 2; }
+PG_URL="${RAW_URL/postgresql+asyncpg:/postgresql:}"   # libpq needs a plain postgresql:// URL
+PG_URL="${PG_URL%%\?*}"                                # drop driver-specific query params
+PG_URL="${PG_URL/:6543\//:5432/}"                       # pooler transaction port -> session port
+PG_URL="${PG_URL}?sslmode=require"
+
+HEALTH_HOST="$(env_get ALLOWED_HOSTS | cut -d, -f1 | tr -d ' ')"
+HEALTH_HOST="${HEALTH_HOST:-localhost}"
 
 BACKUP_DIR="/var/backups/spaceio/${ENV_NAME}"
 KEEP=14
