@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Backend deploy on the VPS. Usage: deploy-backend.sh <dev|prod>
+# Installed to /opt/spaceio/ and run via sudo by the `deploy` user.
+# Order: lock -> pg_dump backup -> pull -> install -> migrate -> restart -> health check.
+set -euo pipefail
+
+ENV_NAME="${1:?usage: deploy-backend.sh <dev|prod>}"
+case "$ENV_NAME" in
+  prod) APP_DIR=/var/www/spaceio/spacio-crm-backend;     BRANCH=main; UNIT=spaceio-api;     PORT=8000 ;;
+  dev)  APP_DIR=/var/www/spaceio-dev/spacio-crm-backend; BRANCH=dev;  UNIT=spaceio-dev-api; PORT=8001 ;;
+  *) echo "unknown env: $ENV_NAME" >&2; exit 2 ;;
+esac
+
+# /etc/spaceio/<env>.pgenv (0600, root) defines PG_URL (plain postgresql:// URL for pg_dump)
+# and optionally HEALTH_HOST (Host header allowed by ALLOWED_HOSTS).
+# shellcheck disable=SC1090
+source "/etc/spaceio/${ENV_NAME}.pgenv"
+: "${PG_URL:?PG_URL missing in /etc/spaceio/${ENV_NAME}.pgenv}"
+
+BACKUP_DIR="/var/backups/spaceio/${ENV_NAME}"
+KEEP=14
+
+exec 9>"/var/lock/spaceio-deploy-${ENV_NAME}.lock"
+flock -n 9 || { echo "another deploy is running"; exit 1; }
+
+umask 077
+install -d -m 700 "$BACKUP_DIR"
+BACKUP="$BACKUP_DIR/$(date -u +%Y%m%dT%H%M%SZ).dump"
+
+echo "==> [$ENV_NAME] backing up database to $BACKUP"
+pg_dump --format=custom --no-owner --file="$BACKUP" "$PG_URL"
+[ -s "$BACKUP" ] || { echo "backup is empty, aborting"; exit 1; }
+chmod 600 "$BACKUP"
+# keep the newest $KEEP dumps
+ls -1t "$BACKUP_DIR"/*.dump | tail -n +$((KEEP + 1)) | xargs -r rm -f --
+
+cd "$APP_DIR"
+echo "==> pulling origin/$BRANCH"
+git fetch --prune origin
+git reset --hard "origin/$BRANCH"
+
+echo "==> installing dependencies"
+[ -d .venv ] || python3 -m venv .venv
+.venv/bin/pip install --quiet --upgrade pip
+.venv/bin/pip install --quiet -r requirements.txt
+
+echo "==> running migrations (db.py loads .env from the app dir; old code keeps serving if this fails)"
+if ! .venv/bin/python migrate.py; then
+  echo "MIGRATION FAILED. Backup: $BACKUP"
+  exit 1
+fi
+
+echo "==> restarting $UNIT"
+systemctl restart "$UNIT"
+
+echo "==> health check"
+HOST_HEADER="${HEALTH_HOST:-localhost}"
+for _ in $(seq 1 15); do
+  if curl -fsS -H "Host: $HOST_HEADER" "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
+    echo "OK: $ENV_NAME backend is healthy. Backup: $BACKUP"
+    exit 0
+  fi
+  sleep 2
+done
+
+echo "HEALTH CHECK FAILED. Backup: $BACKUP"
+journalctl -u "$UNIT" -n 40 --no-pager || true
+exit 1

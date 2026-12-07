@@ -153,6 +153,17 @@ app.include_router(billing.router)
 app.include_router(feedback.router)
 app.include_router(coupons.router)
 
+@app.get("/health")
+async def health():
+    """Deploy/uptime check: confirms the API is up and the database answers."""
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse({"status": "db_unavailable"}, status_code=503)
+    return {"status": "ok"}
+
+
 @app.get("/")
 async def root():
     return {

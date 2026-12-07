@@ -1,0 +1,16 @@
+name: branch-guard
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  branch-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only dev may merge into main
+        run: |
+          if [ "${{ github.head_ref }}" != "dev" ]; then
+            echo "PRs into main must come from the dev branch (got '${{ github.head_ref }}')."
+            exit 1
+          fi
