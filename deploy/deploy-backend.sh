@@ -7,7 +7,8 @@ set -euo pipefail
 ENV_NAME="${1:?usage: deploy-backend.sh <dev|prod>}"
 case "$ENV_NAME" in
   prod) APP_DIR=/var/www/spaceio/spacio-crm-backend;     BRANCH=main; UNIT=spaceio-api;     PORT=8000 ;;
-  dev)  APP_DIR=/var/www/spaceio-dev/spacio-crm-backend; BRANCH=dev;  UNIT=spaceio-dev-api; PORT=8001 ;;
+  dev)  APP_DIR=/var/www/spaceio-dev/spacio-crm-backend; BRANCH=dev;  UNIT=""; PORT=8001
+        COMPOSE="docker compose -f /var/www/spaceio-dev/docker-compose.yml" ;;
   *) echo "unknown env: $ENV_NAME" >&2; exit 2 ;;
 esac
 
@@ -39,19 +40,31 @@ echo "==> pulling origin/$BRANCH"
 git fetch --prune origin
 git reset --hard "origin/$BRANCH"
 
-echo "==> installing dependencies"
-[ -d .venv ] || python3 -m venv .venv
-.venv/bin/pip install --quiet --upgrade pip
-.venv/bin/pip install --quiet -r requirements.txt
+if [ "$ENV_NAME" = "dev" ]; then
+  echo "==> building dev image"
+  $COMPOSE build api
+  echo "==> running migrations in the new image (running container keeps serving if this fails)"
+  if ! $COMPOSE run --rm --no-deps api python migrate.py; then
+    echo "MIGRATION FAILED. Backup: $BACKUP"
+    exit 1
+  fi
+  echo "==> restarting dev api"
+  $COMPOSE up -d api redis
+else
+  echo "==> installing dependencies"
+  [ -d .venv ] || python3 -m venv .venv
+  .venv/bin/pip install --quiet --upgrade pip
+  .venv/bin/pip install --quiet -r requirements.txt
 
-echo "==> running migrations (db.py loads .env from the app dir; old code keeps serving if this fails)"
-if ! .venv/bin/python migrate.py; then
-  echo "MIGRATION FAILED. Backup: $BACKUP"
-  exit 1
+  echo "==> running migrations (db.py loads .env from the app dir; old code keeps serving if this fails)"
+  if ! .venv/bin/python migrate.py; then
+    echo "MIGRATION FAILED. Backup: $BACKUP"
+    exit 1
+  fi
+
+  echo "==> restarting $UNIT"
+  systemctl restart "$UNIT"
 fi
-
-echo "==> restarting $UNIT"
-systemctl restart "$UNIT"
 
 echo "==> health check"
 HOST_HEADER="${HEALTH_HOST:-localhost}"
@@ -64,5 +77,5 @@ for _ in $(seq 1 15); do
 done
 
 echo "HEALTH CHECK FAILED. Backup: $BACKUP"
-journalctl -u "$UNIT" -n 40 --no-pager || true
+if [ "$ENV_NAME" = "dev" ]; then $COMPOSE logs --tail=40 api || true; else journalctl -u "$UNIT" -n 40 --no-pager || true; fi
 exit 1

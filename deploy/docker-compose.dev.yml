@@ -1,0 +1,36 @@
+# DEV environment. Copy to /var/www/spaceio-dev/docker-compose.yml on the VPS (once).
+# Layout on the server:
+#   /var/www/spaceio-dev/docker-compose.yml
+#   /var/www/spaceio-dev/spacio-crm-backend/    (repo, branch dev, with its own server-only .env)
+#   /var/www/spaceio-dev/spacio-crm-frontend/   (repo, branch dev)
+# Ports are bound to localhost only; aaPanel Nginx maps dev.<domain> to them.
+services:
+  api:
+    build: ./spacio-crm-backend
+    env_file: ./spacio-crm-backend/.env      # dev secrets; REDIS_URL=redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      - redis
+    restart: unless-stopped
+    volumes:
+      - api-logs:/app/logs
+
+  web:
+    build:
+      context: ./spacio-crm-frontend
+      args:
+        NEXT_PUBLIC_API_URL: /api/v1
+    ports:
+      - "127.0.0.1:3001:3000"
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+
+volumes:
+  api-logs:
+  redis-data:
