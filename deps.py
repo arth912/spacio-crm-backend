@@ -41,7 +41,17 @@ def _env_flag(name: str, default: bool = True) -> bool:
 
 PAYMENT_ENABLED = _env_flag("PAYMENT_ENABLED", True)                       # plans + coupon + Razorpay step
 EMAIL_VERIFICATION_ENABLED = _env_flag("EMAIL_VERIFICATION_ENABLED", True)  # OTP email on signup
+AUTO_APPROVE_NEW_USERS = _env_flag("AUTO_APPROVE_NEW_USERS", False)        # approve new signups at creation (dev)
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()               # empty = Google sign-in disabled
+
+
+def new_user_is_approved(payment_enabled: bool = None, auto_approve: bool = None) -> bool:
+    """Initial `is_approved` for a newly created account (email or Google signup)."""
+    if payment_enabled is None:
+        payment_enabled = PAYMENT_ENABLED
+    if auto_approve is None:
+        auto_approve = AUTO_APPROVE_NEW_USERS
+    return (not payment_enabled) or auto_approve
 
 # Razorpay Constants
 RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
